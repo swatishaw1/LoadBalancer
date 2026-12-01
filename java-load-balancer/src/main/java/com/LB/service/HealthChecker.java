@@ -17,7 +17,7 @@ public class HealthChecker {
 		this.client = client;
 	}
 
-	public boolean isHelathy(Server server) {
+	public boolean isHealthy(Server server) {
 		System.out.println("Server: " + server.getUrl() + " getting called...");
 		try {
 			client.get().uri(server.getUrl() + "/health").retrieve().toBodilessEntity();
@@ -31,7 +31,7 @@ public class HealthChecker {
 	@Scheduled(fixedRateString = "${load-balancer.health-check-interval-ms:60000}")
 	public void updateServerHealth() {
 		for (Server server : serverPool.getServers()) {
-			boolean isHealthy = isHelathy(server);
+			boolean isHealthy = isHealthy(server);
 
 			server.setHealthy(isHealthy);
 			System.out.println("Updating the server: " + server.getUrl() + " is " + isHealthy);

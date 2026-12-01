@@ -16,6 +16,47 @@ public class ServerMetrics {
 
     private static final double EMA_ALPHA = 0.2;
 
+    /**
+     * If 2 clients try to send the request same time
+     * Atomically reserves capacity for a request.
+     * Returns false if the server is already full.
+     */
+    public boolean tryRequestStarted(int capacity) {
+        while (true) {
+            int current = activeRequests.get();
+
+            if (current >= capacity) {
+                return false;
+            }
+
+            if (activeRequests.compareAndSet(current, current + 1)) {
+                totalRequests.increment();
+                return true;
+            }
+        }
+    }
+
+    /**
+     * Cancels a capacity reservation without counting it as a completed request.
+     *
+     * Used only when we reserved a slot but could not dispatch the request.
+     */
+    public void cancelReservation() {
+        while (true) {
+            int current = activeRequests.get();
+
+            if (current <= 0) {
+                throw new IllegalStateException(
+                        "Cannot cancel reservation: no active reservation exists"
+                );
+            }
+
+            if (activeRequests.compareAndSet(current, current - 1)) {
+                return;
+            }
+        }
+    }
+
     public void requestStarted() {
         activeRequests.incrementAndGet();
         totalRequests.increment();

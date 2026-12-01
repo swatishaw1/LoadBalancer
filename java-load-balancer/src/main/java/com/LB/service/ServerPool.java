@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import lombok.Data;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -25,23 +26,34 @@ public class ServerPool {
 	@Autowired
 	public ServerPool(
 			@Value("${load-balancer.servers.light-urls:http://localhost:8080,http://localhost:8082}") String lightServerUrls,
-			@Value("${load-balancer.servers.heavy-urls:http://localhost:8081,http://localhost:8083}") String heavyServerUrls) {
-
-		this(parseServers(lightServerUrls, 3), parseServers(heavyServerUrls, 1));
+			@Value("${load-balancer.servers.heavy-urls:http://localhost:8081,http://localhost:8083}") String heavyServerUrls,
+			@Value("${circuit.breaker.failure.threshold:2}") long failureThreshold) {
+		this(parseServers(lightServerUrls, 3), parseServers(heavyServerUrls, 1), failureThreshold);
 	}
 
 	// Constructor for tests
 	ServerPool(List<Server> servers) {
-		this.servers = List.copyOf(servers);
-
-		for (Server server : servers) {
-			circuitBreakers.put(server.getUrl(),new CircuitBreaker(server.getUrl(), 3, 30_000));
-		}
+		this(servers, 2);
 	}
 
 	// Constructor for combining Light and Heavy servers
-	private ServerPool(List<Server> lightServers, List<Server> heavyServers) {
-		this(combineServers(lightServers, heavyServers));
+	private ServerPool(List<Server> lightServers, List<Server> heavyServers, long failureThreshold) {
+		this(combineServers(lightServers, heavyServers), failureThreshold);
+	}
+
+	private ServerPool(List<Server> servers, long failureThreshold) {
+		if (failureThreshold <= 0) {
+			throw new IllegalArgumentException("Failure threshold must be greater than zero");
+		}
+
+		this.servers = List.copyOf(servers);
+
+		for (Server server : this.servers) {
+			circuitBreakers.put(
+					server.getUrl(),
+					new CircuitBreaker(server.getUrl(), 3, failureThreshold)
+			);
+		}
 	}
 
 	private static List<Server> parseServers(String urls, int weight) {
@@ -58,10 +70,6 @@ public class ServerPool {
 				lightServers.stream(),
 				heavyServers.stream()
 		).toList();
-	}
-
-	public List<Server> getServers() {
-		return servers;
 	}
 
 	public CircuitBreaker getCircuitBreaker(Server server) {
