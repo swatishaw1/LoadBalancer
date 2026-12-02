@@ -1,5 +1,8 @@
 package com.LB.model;
 
+import lombok.Data;
+
+@Data
 public class Server {
 
 	private String url;
@@ -23,48 +26,16 @@ public class Server {
 		this.capacity = capacity;
 	}
 
-	public int getWeight() {
-		return weight;
-	}
-
-	public void setWeight(int weight) {
-		this.weight = weight;
-	}
-
-	public boolean isHealthy() {
-		return healthy;
-	}
-
-	public void setHealthy(boolean healthy) {
-		this.healthy = healthy;
-	}
-
-	public void setUrl(String url) {
-		this.url = url;
-	}
-
-	public String getUrl() {
-		return url;
-	}
-
-	public ServerMetrics getMetrics() {
-		return metrics;
-	}
-
-	public int getCapacity() {
-		return capacity;
-	}
-
-	public void setCapacity(int capacity) {
-		this.capacity = capacity;
-	}
-
 	public double getUtilization() {
 		if (capacity <= 0) {
 			return 0.0;
 		}
 
 		return (double) metrics.getActiveRequests() / capacity;
+	}
+
+	public boolean tryReserveRequest() {
+		return metrics.tryRequestStarted(capacity);
 	}
 
 }
