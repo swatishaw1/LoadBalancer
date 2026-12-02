@@ -33,4 +33,8 @@ build/
 .vscode/
 *.bat
 *.sh
-Queue_Request_Flow.png
+.Files/# Local-only files
+/.Files/
+/Results.docx
+/~$*.docx
+/Code_Queue.png
