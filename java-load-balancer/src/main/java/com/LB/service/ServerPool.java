@@ -18,6 +18,7 @@ import com.LB.model.Server;
  * read from this one object, so neither needs to know about the other.
  */
 @Component
+@Data
 public class ServerPool {
 
 	private final List<Server> servers;
