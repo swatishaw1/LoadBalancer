@@ -77,6 +77,7 @@ The LB listens on port `9090`. Backend URLs are configured through `LIGHT_SERVER
 │       └── loadbalancer/
 │           ├── strategy/                 # Routing algorithms (RR, WRR, etc.)
 │           └── factory/                  # Creates/selects the configured strategy
+│           └── selector/                  # For Algorithm selection automatically
 │   ├── src/main/resources/              # Spring configuration
 │   └── pom.xml                           # Dependencies and build settings
 ├── instances/
