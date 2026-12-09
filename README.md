@@ -211,8 +211,5 @@ Settings are in `java-load-balancer/src/main/resources/application.properties`.
 
 ## Future scope
 
-- Collect server metrics: active requests, average response time, request rate, and success/failure counts.
-- Add Least Connections and Least Response Time strategies.
-- Implement a bounded FIFO queue with queue timeout and overload rejection.
 - Improve routing decisions and dashboard visibility using metrics.
 - Add tests for routing, retries, health checks, circuit-breaker transitions, and queue behavior.
