@@ -10,6 +10,7 @@ import jakarta.annotation.PreDestroy;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -20,6 +21,7 @@ import com.LB.loadbalancer.strategy.LoadBalancingStrategy;
 import com.LB.model.QueuedRequest;
 import com.LB.model.Server;
 import com.LB.model.ServerMetrics;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class LoadBalancerService {
@@ -62,7 +64,10 @@ public class LoadBalancerService {
 
 			case QUEUED -> awaitQueuedResponse(request);
 
-			case REJECTED -> throw new IllegalStateException("Load balancer queue is full");
+			case REJECTED -> throw new ResponseStatusException(
+					HttpStatus.SERVICE_UNAVAILABLE,
+					"Load balancer queue is full"
+			);
 		};
 	}
 

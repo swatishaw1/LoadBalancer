@@ -131,4 +131,22 @@ class LoadBalancingStrategyFactoryTest {
                         filteredStrategies, "RANDOM")
         );
     }
+
+    @Test
+    void shouldDisableAutomaticSelectionByDefault() {
+        var factory = new LoadBalancingStrategyFactory(createAllStrategies(), "ROUND_ROBIN");
+
+        assertFalse(factory.isAutomaticSelectionEnabled());
+    }
+
+    @Test
+    void shouldUseConfiguredStrategyWhenAutomaticSelectionIsDisabled() {
+        var strategies = createAllStrategies();
+
+        var factory = new LoadBalancingStrategyFactory(strategies, "ROUND_ROBIN");
+
+        assertFalse(factory.isAutomaticSelectionEnabled());
+
+        assertSame(strategies.get(0), factory.getStrategy());
+    }
 }

@@ -3,23 +3,49 @@ package com.LB.service;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.LB.model.QueuedRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.LB.model.Server;
 import com.LB.loadbalancer.factory.LoadBalancingStrategyFactory;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
+@ExtendWith(MockitoExtension.class)
 class LoadBalancerServiceTest {
 
-    private ServerPool serverPool;
-    private LoadBalancingStrategyFactory strategyFactory;
     private Server server;
+    @Mock
+    private RequestAdmissionCoordinator admissionCoordinator;
+
+    @Mock
+    private LoadBalancingStrategyFactory strategyFactory;
+
+    @Mock
+    private ServerPool serverPool;
+
+    @Mock
+    private RestClient client;
+
+//    @InjectMocks
+    private LoadBalancerService loadBalancerService;
 
     @BeforeEach
     void setUp() {
-        serverPool = mock(ServerPool.class);
-        strategyFactory = mock(LoadBalancingStrategyFactory.class);
-
+        loadBalancerService = new LoadBalancerService(
+                strategyFactory,
+                serverPool,
+                3,
+                client,
+                admissionCoordinator,
+                5000L
+        );
         server = new Server("http://server-1", true, 1, 2);
     }
 
@@ -73,5 +99,25 @@ class LoadBalancerServiceTest {
         server.getMetrics().cancelReservation();
 
         assertEquals(0, server.getMetrics().getActiveRequests());
+    }
+
+    @Test
+    void shouldReturn503WhenQueueIsFull() {
+
+        QueuedRequest request = new QueuedRequest("/hello");
+
+        when(admissionCoordinator.admit(any(QueuedRequest.class)))
+                .thenReturn(new RequestAdmissionCoordinator.AdmissionResult(
+                        RequestAdmissionCoordinator.AdmissionStatus.REJECTED,
+                        request,null));
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class, () -> loadBalancerService.fwdRequest("/hello")
+        );
+
+        assertEquals(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                exception.getStatusCode()
+        );
     }
 }

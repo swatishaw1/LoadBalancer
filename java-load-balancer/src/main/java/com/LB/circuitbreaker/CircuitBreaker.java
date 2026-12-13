@@ -30,7 +30,6 @@ public class CircuitBreaker {
 	public synchronized boolean requestAllowed() {
 
 		if (state == States.CLOSED) {
-			System.out.println("[CircuitBreaker] " + serverUrl + " CLOSED -> request allowed");
 			return true;
 		}
 

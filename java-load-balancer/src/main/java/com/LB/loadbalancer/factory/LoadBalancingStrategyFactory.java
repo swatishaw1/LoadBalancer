@@ -15,18 +15,23 @@ import com.LB.loadbalancer.strategy.LoadBalancingStrategy;
 @Component
 public class LoadBalancingStrategyFactory {
 
+	private LoadBalancingAlgorithm configuredStrategy;
+	private boolean automaticSelectionEnabled = false;
+
 	// Stores each algorithm and its corresponding strategy implementation
 	private final Map<LoadBalancingAlgorithm, LoadBalancingStrategy> strategies;
 
 	// Stores the currently active algorithm and allows thread-safe switching
 	private final AtomicReference<LoadBalancingAlgorithm> activeAlgorithm;
 
+	private final AtomicReference<AutomaticSelectionProperties> automaticSelectionProperties;
+
 	public LoadBalancingStrategyFactory(
-			List<LoadBalancingStrategy> strategyBeans,
-			@Value("${load-balancer.algorithm:ROUND_ROBIN}") String initialAlgorithm) {
+			List<LoadBalancingStrategy> strategyBeans, @Value("${load-balancer.algorithm:ROUND_ROBIN}") String initialAlgorithm) {
 
 		// Creates a map using enum values as keys
 		Map<LoadBalancingAlgorithm, LoadBalancingStrategy> registry = new EnumMap<>(LoadBalancingAlgorithm.class);
+		automaticSelectionProperties = new AtomicReference<>(new AutomaticSelectionProperties());
 
 		// Automatically registers all strategy beans provided by Spring
 		for (LoadBalancingStrategy strategy : strategyBeans) {
@@ -41,8 +46,8 @@ public class LoadBalancingStrategyFactory {
 		this.strategies = Map.copyOf(registry);
 
 		// Reads and converts the initial algorithm from application.properties
-		LoadBalancingAlgorithm initial =
-				LoadBalancingAlgorithm.valueOf(initialAlgorithm.trim().toUpperCase(Locale.ROOT));
+		LoadBalancingAlgorithm initial = LoadBalancingAlgorithm.valueOf(initialAlgorithm.trim().toUpperCase(Locale.ROOT));
+		configuredStrategy = initial;
 
 		if (!strategies.containsKey(initial)) {
 			throw new IllegalStateException("Initial algorithm is not implemented: " + initial);
@@ -53,7 +58,11 @@ public class LoadBalancingStrategyFactory {
 
 	// Returns the strategy of the currently active algorithm
 	public LoadBalancingStrategy getStrategy() {
-		return getStrategy(activeAlgorithm.get());
+		if (automaticSelectionProperties.get().isEnabled()) {
+			return getStrategy(activeAlgorithm.get());
+		}
+
+		return getStrategy(configuredStrategy);
 	}
 
 	// Returns the strategy for a specific algorithm
@@ -84,5 +93,13 @@ public class LoadBalancingStrategyFactory {
 	// Checks whether a strategy for the given algorithm is registered
 	public boolean isSupported(LoadBalancingAlgorithm algorithm) {
 		return strategies.containsKey(algorithm);
+	}
+
+	public boolean isAutomaticSelectionEnabled() {
+		return automaticSelectionEnabled;
+	}
+
+	public void setAutomaticSelectionEnabled(boolean enabled) {
+		this.automaticSelectionEnabled = enabled;
 	}
 }
