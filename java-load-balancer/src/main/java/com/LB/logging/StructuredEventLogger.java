@@ -1,7 +1,7 @@
 
 package com.LB.logging;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.LB.model.QueuedRequest;
 
 import org.slf4j.Logger;

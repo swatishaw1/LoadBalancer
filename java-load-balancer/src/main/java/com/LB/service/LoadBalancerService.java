@@ -118,7 +118,8 @@ public class LoadBalancerService {
 
 			if (!circuitBreaker.requestAllowed()) {
 				currentServer.getMetrics().cancelReservation();
-				currentServer = reserveRetryServer(availableServers, attemptedServers, strategy);
+				currentServer = attempts < maxAttempts
+						? reserveRetryServer(availableServers, attemptedServers, strategy): null;
 				continue;
 			}
 
@@ -154,7 +155,8 @@ public class LoadBalancerService {
 				System.err.println("Backend failed: " + currentServer.getUrl());
 				System.err.println("Failure reason: " + ex.getMessage());
 
-				currentServer = reserveRetryServer(availableServers, attemptedServers, strategy);
+				currentServer = attempts < maxAttempts
+						? reserveRetryServer(availableServers, attemptedServers, strategy): null;
 			}
 		}
 
