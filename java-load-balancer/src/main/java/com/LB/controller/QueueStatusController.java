@@ -2,6 +2,7 @@ package com.LB.controller;
 
 import java.util.List;
 
+import com.LB.service.ServerPool;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -19,14 +20,17 @@ public class QueueStatusController {
 
     private final LoadBalancerQueue requestQueue;
     private final long queueTimeoutMs;
+    private final ServerPool serverPool;
 
     public QueueStatusController(
             LoadBalancerQueue requestQueue,
+            ServerPool serverPool,
             @Value("${load-balancer.queue.timeout-ms:5000}")
             long queueTimeoutMs) {
 
         this.requestQueue = requestQueue;
         this.queueTimeoutMs = queueTimeoutMs;
+        this.serverPool = serverPool;
     }
 
     /**
@@ -40,8 +44,14 @@ public class QueueStatusController {
                 .map(this::toQueueItem)
                 .toList();
 
+        int activeRequests = serverPool.getServers()
+                .stream()
+                .mapToInt(server -> server.getMetrics().getActiveRequests())
+                .sum();
+
         return new QueueStatusResponse(
                 requestQueue.size(),
+                activeRequests, // Added
                 requestQueue.getCapacity(),
                 requestQueue.remainingCapacity(),
                 queueTimeoutMs,
@@ -62,6 +72,7 @@ public class QueueStatusController {
 
     public record QueueStatusResponse(
             int queueSize,
+            int activeRequests,
             int capacity,
             int remainingCapacity,
             long timeoutMs,
