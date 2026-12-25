@@ -1,215 +1,243 @@
-# Java Load Balancer
+# Java Load Balancer — Performance Analysis
 
-A Spring Boot Layer 7 HTTP load balancer that routes incoming requests across backend servers. It currently supports Round Robin and Weighted Round Robin, backend health checks, retries, timeouts, and per-server circuit breakers.
+Performance testing of a Java/Spring Boot Layer 7 HTTP load balancer on AWS EC2 using k6. The objective was to measure throughput, latency, reliability and resource utilization, and compare the implementation with Nginx.
 
+## 1. Benchmark overview
 
-## How it works
+| Metric | Result |
+|---|---:|
+| Recorded runs | 65 |
+| Confirmed passes | 64 |
+| Unconfirmed runs | 1 |
+| Highest tested throughput | 1,500 RPS |
+| Retest p99 at 1,500 RPS | 1.140 ms |
+| One-hour endurance requests | 2,520,002 |
+| Largest observed p99 reduction | 12.1% |
 
-Think of the load balancer as a traffic controller: clients send requests to one entry point, and it chooses a backend that can handle the request.
+64 runs met the configured k6 thresholds (98.46%). The remaining initial direct-backend run lacks an exit-status record; it is not a confirmed failure. At 1,500 RPS, the system handles approximately 90,000 requests per minute. Maximum capacity was not established.
 
-### Request flow
+## 2. Infrastructure and methodology
+
+```mermaid
+flowchart TD
+    G[Load generator - k6] --> LB[Java LB / Nginx - port 9090]
+    LB --> L1[Light 1 - 8080]
+    LB --> L2[Light 2 - 8081]
+    LB --> H1[Heavy 1 - 8082]
+    LB --> H2[Heavy 2 - 8083]
+```
+
+Six separate EC2 instances in one availability zone, using private network communication and non-burstable instances (reported setup). Java and Nginx were tested on the same LB host. The benchmark used the lightweight `/hi` endpoint, constant arrival rate, three 60-second runs per rate and 15-second cooldowns. Rates: 100, 250, 500, 1,000 and 1,500 RPS.
+
+| Acceptance criterion | Threshold |
+|---|---|
+| p99 latency | Below 200 ms |
+| HTTP error rate | Below 1% |
+| Dropped iterations | Zero |
+| Successful checks | Above 99% |
+
+## 3. Direct backend baseline
+
+| Backend | p50 (ms) | p99 (ms) | Errors |
+|---|---:|---:|---:|
+| Light 1 | 0.511 | 1.072 | 0% |
+| Light 2 | 0.484 | 1.088 | 0% |
+| Heavy 1 | 0.442 | 1.177 | 0% |
+| Heavy 2 | 0.543 | 0.998 | 0% |
+
+All 12 formal baseline runs passed at 100 RPS. The direct backend p99 of roughly 1 ms provides a reference for the initial Java LB p99 of 1.779 ms at the same rate. The difference is an approximate indication of additional end-to-end latency, not an exact measurement of internal LB processing overhead. Both server types served `/hi`; heavy computation was not tested.
+
+| Metric | Meaning |
+|---|---|
+| RPS | Requests per second |
+| p50 | 50% of requests finish within this time |
+| p95 | 95% finish within this time |
+| p99 | 99% finish within this time |
+| Max | Slowest individual request |
+
+## 4. Java Load Balancer vs Nginx
+
+| RPS | Java initial p99 (ms) | Nginx p99 (ms) | Java retest p99 (ms) |
+|---:|---:|---:|---:|
+| 100 | 1.779 | 1.512 | 1.582 |
+| 250 | 1.459 | 1.357 | 1.423 |
+| 500 | 1.275 | 1.173 | 1.211 |
+| 1,000 | 1.219 | 1.130 | 1.071 |
+| 1,500 | 1.251 | 1.148 | 1.140 |
+
+**p99 at 1,500 RPS — lower is better**
+
+```text
+Java initial       █████████████████████████ 1.251 ms
+Nginx              ███████████████████████ 1.148 ms
+Java retest        ███████████████████████ 1.139 ms
+```
+
+All 45 benchmark runs passed with zero recorded HTTP errors and dropped iterations. Both proxies sustained the highest tested rate. The Java retest was approximately 0.8% lower in p99 than Nginx at 1,500 RPS, a small difference that does not establish general superiority. Values are medians of three per-run percentiles, not pooled percentiles. Routing and configuration equivalence remains unverified. JVM warm-up, JIT compilation and connection reuse may explain falling latency as load increased, but these causes were not isolated.
+
+## 5. Fault tolerance and slow backend
+
+```mermaid
+flowchart TD
+    C[Client] --> LB[Load balancer]
+    LB --> A[Healthy backend]
+    LB -. Intended exclusion .-> B[Failed backend]
+    LB --> D[Healthy backend]
+    LB --> E[Healthy backend]
+```
+
+Intended failover behavior, not an observed routing trace.
+
+| Test | RPS | p99 (ms) | Errors |
+|---|---:|---:|---:|
+| Normal | 100 | 1.687 | 0% |
+| Failure 1 | 100 | 2.642 | 0% |
+| Failure 2 | 100 | 1.807 | 0% |
+| Failure 3 | 100 | 2.024 | 0% |
+| Backend delay | 100 | 1.700 | 0% |
+
+**Fault and delay comparison**
+
+```text
+Normal             █████████████████ 1.687 ms
+Failure 1          ██████████████████████████ 2.642 ms
+Failure 2          ██████████████████ 1.807 ms
+Failure 3          ████████████████████ 2.024 ms
+Delay              █████████████████ 1.700 ms
+```
+
+Worst failure-test p99 increased 56.6%, with no recorded HTTP errors. The intended 500 ms network delay on one backend increased overall p99 by only 0.013 ms (about 0.8%). Traffic avoidance or unsuccessful delay injection are possible explanations. Exact failure duration, retry behavior, circuit-breaker transitions, backend distribution and recovery time remain unverified.
+
+## 6. Queue overload
+
+| Metric | Result |
+|---|---:|
+| Requests | 270,001 |
+| Throughput | 1,500 RPS |
+| p99 | 2.237 ms |
+| Errors | 0% |
 
 ```mermaid
 flowchart LR
-    A[Client] --> B[Load Balancer :9090]
-    B --> C[Choose a backend
-RR or WRR]
-    C --> D{Healthy and breaker
-allows request?}
-    D -- Yes --> E[Forward HTTP request]
-    E --> F[Backend server]
-    F --> G[Return response to client]
-    D -- No / request fails --> H{Attempts left?}
-    H -- Yes --> C
-    H -- No --> I[Return failure]
+    R[Incoming request] --> A{Capacity available?}
+    A -->|Yes| B[Forward to backend]
+    A -->|No| Q{Queue space?}
+    Q -->|Yes| W[Wait for capacity]
+    W --> B
+    Q -->|No| E[HTTP 503]
 ```
 
-- **One entry point:** Clients call the LB on port `9090`; they don't need to choose a backend themselves.
-- **Routing strategy:** Round Robin rotates through eligible servers. Weighted Round Robin gives servers more or less traffic according to their weight (Light: `3`, Heavy: `1`).
-- **Health filtering:** A scheduled check calls each backend's `/health` endpoint every 60 seconds. Unhealthy servers are excluded until a later check marks them healthy.
-- **Retries:** When a backend attempt fails, the LB can try another eligible server, up to the configured maximum attempts. Caller-side HTTP errors are treated separately from backend availability failures.
-- **Timeouts:** Connection attempts have a `1s` timeout and response reads have a `2s` timeout. A slow backend can time out and the LB may try another backend.
+Intended admission-control behavior. The test did not establish queue saturation or rejection behavior.
 
-### Circuit breaker: give failing servers a break
+**Little's Law:** `L = lambda × W`, where L is average concurrency, lambda is requests per second and W is average time in seconds. At 1,500 RPS and an illustrative 1 ms average latency, average concurrency is only 1.5 requests. The configured aggregate backend capacity was 800 concurrent requests, not 800 RPS. Future tests should use slower endpoints, controlled capacity and recorded queue metrics.
 
-Each backend has its own circuit breaker. After **3 consecutive request failures**, it opens for **30 seconds**. This stops repeated calls to a backend that is likely struggling. After the cooldown, it allows one trial request to check recovery.
+## 7. One-hour endurance
 
-```mermaid
-stateDiagram-v2
-    [*] --> CLOSED
-    CLOSED --> OPEN: 3 consecutive failures
-    OPEN --> HALF_OPEN: 30s cooldown ends
-    HALF_OPEN --> CLOSED: Trial succeeds
-    HALF_OPEN --> OPEN: Trial fails
+| Metric | Result |
+|---|---:|
+| Duration | 60 minutes |
+| Requests | 2,520,002 |
+| Actual RPS | 700 |
+| Average latency | 0.524 ms |
+| p99 latency | 1.149 ms |
+| Maximum latency | 19.952 ms |
+| Failed requests | 0 |
+| Dropped iterations | 0 |
+
+The run passed all configured thresholds. A subsequent idle-state check reported:
+
+```json
+{"queueSize": 0, "activeRequests": 0}
 ```
 
-- **CLOSED:** Normal requests are allowed; failures are counted.
-- **OPEN:** Requests are blocked temporarily.
-- **HALF_OPEN:** One trial request is allowed. Success closes the breaker; failure opens it again for another cooldown.
+This demonstrates sustained throughput under the tested workload, but not constant minute-by-minute latency or absence of memory/connection leaks. Immediate post-endurance state was not independently established.
 
-Health checks, circuit breakers, and routing work together: health status filters out known-unhealthy servers, the strategy picks a candidate, the breaker permits or blocks the attempt, and retry logic can move to another candidate when needed.
+## 8. Optimization and retesting
 
-## Backend instances
-
-
-| Instance | Port | Weight |
-| --- | ---: | ---: |
-| Light 1 | 8080 | 3 |
-| Light 2 | 8082 | 3 |
-| Heavy 1 | 8081 | 1 |
-| Heavy 2 | 8083 | 1 |
-
-
-The LB listens on port `9090`. Backend URLs are configured through `LIGHT_SERVERS` and `HEAVY_SERVERS`.
-
-
-## Project structure
+**p99 reduction relative to initial Java benchmark**
 
 ```text
-.
-├── java-load-balancer/                  # Load balancer Spring Boot application
-│   └── src/main/java/com/LB/
-│       ├── controller/                  # Receives client HTTP requests
-│       ├── service/                     # Request forwarding and health-check logic
-│       ├── model/                        # Backend server representation and state
-│       ├── circuitbreaker/               # Per-server circuit breaker states and logic
-│       ├── constants/                     # Shared constants and enums
-│       └── loadbalancer/
-│           ├── strategy/                 # Routing algorithms (RR, WRR, etc.)
-│           └── factory/                  # Creates/selects the configured strategy
-│           └── selector/                 # For Algorithm selection automatically
-│   ├── src/main/resources/              # Spring configuration
-│   └── pom.xml                           # Dependencies and build settings
-├── instances/
-│   ├── Light_Task_Server/              # Light backend application
-│   ├── Heavy_Task_Server/              # Heavy backend application
-│   └── docker-compose.yml                # Backend-only Docker setup
-├── docker-compose.yml                    # Full stack Docker setup
-└── README.md
+100 RPS            ██████████████████████████ 11.100 %
+250 RPS            ██████ 2.500 %
+500 RPS            ████████████ 5.000 %
+1000 RPS           ████████████████████████████ 12.100 %
+1500 RPS           █████████████████████ 8.900 %
 ```
 
-The local startup scripts described below are created by the user and are not committed to the repository.
+| Potential optimization | Benefit |
+|---|---|
+| Reduce unnecessary logging | Less logging and synchronization overhead |
+| Pooled HTTP client | Reuse backend TCP connections |
+| Virtual threads | Lower cost of blocking I/O concurrency |
 
-## Run
+The retest improved p99 at every tested rate. The exact changes and individual optimization effects are not established.
 
-### Docker — entire stack
+## 9. Resource utilization
 
-From the repository root:
+381 samples from the LB host covering approximately 33 minutes; not the endurance or Nginx sessions.
+
+| Resource | Minimum | Median | Maximum |
+|---|---:|---:|---:|
+| CPU utilization | 0% | 0.5% | 13.6% |
+| RAM used (MiB) | 1,014 | 1,021 | 1,032 |
+| TCP sockets | 16 | 116 | 1,337 |
+| Established connections | 9 | 11 | 114 |
+
+**Peak observed host utilization**
+
+```text
+CPU                ████ 13.600 %
+RAM                ████████ 27.100 %
+```
+
+CPU and RAM were lightly utilized during sampled periods. TCP sockets include multiple states, such as LISTEN, ESTABLISHED, TIME_WAIT and CLOSE_WAIT. A high socket count alone does not establish a leak. Monitoring was host-wide, not Java-process-specific.
+
+## 10. Reproduce the benchmark
+
+Run on the load generator after deploying the applications and configuring `config.env` with private backend addresses. The commands refer to the original test harness; scripts are not bundled in this standalone README.
 
 ```bash
-docker compose up --build
-```
-Stop with `docker compose down`.
-
-### Local — Windows CMD
-
-**1. Create `instances\\run-windows.bat`**
-
-Open Notepad, paste the following, and save it as `run-windows.bat` inside the `instances` folder:
-
-```bat
-@echo off
-setlocal
-set "ROOT=%~dp0"
-
-echo Building Light_Task_Server...
-call "%ROOT%Light_Task_Server\mvnw.cmd" -f "%ROOT%Light_Task_Server\pom.xml" package -DskipTests
-if errorlevel 1 exit /b 1
-
-echo Building Heavy_Task_Server...
-call "%ROOT%Heavy_Task_Server\mvnw.cmd" -f "%ROOT%Heavy_Task_Server\pom.xml" package -DskipTests
-if errorlevel 1 exit /b 1
-
-echo Starting Light instances...
-start "Light 1" java -jar "%ROOT%Light_Task_Server\target\instance-1-0.0.1-SNAPSHOT.jar"
-start "Light 2" java -jar "%ROOT%Light_Task_Server\target\instance-1-0.0.1-SNAPSHOT.jar" --server.port=8082 --instance.name=Light_Task_Server_2
-
-echo Starting Heavy instances...
-start "Heavy 1" java -jar "%ROOT%Heavy_Task_Server\target\instance-2-0.0.1-SNAPSHOT.jar"
-start "Heavy 2" java -jar "%ROOT%Heavy_Task_Server\target\instance-2-0.0.1-SNAPSHOT.jar" --server.port=8083 --instance.name=Heavy_Task_Server_2
-
-echo Backend instances launched in separate windows.
-endlocal
+cd ~/lb-testing
+source config.env
+k6 run -e TARGET="$LIGHT_1" -e RATE=100 -e DURATION=60s --summary-export=baseline.json test.js
+./run-tests.sh baseline
+./run-tests.sh java
+# Switch LB host to Nginx before the next command
+./run-tests.sh nginx
+# Restore Java LB before fault tests
+./run-tests.sh failure 100
+./run-tests.sh delay 100
+./run-tests.sh queue 1500
+./run-tests.sh endurance 700
+# Deploy changes and restart Java LB before retesting
+./run-tests.sh java
+python3 generate-report.py
 ```
 
-**2. Run the script** from the repository root:
+Fault and delay modes require separate backend fault injection; running the load script alone does not create a fault.
 
-```bat
-instances\run-windows.bat
-```
+## 11. Final scorecard
 
-This builds both backend projects and launches four backend windows on ports `8080`, `8082`, `8081`, and `8083`.
+| Requirement | Outcome |
+|---|---|
+| Direct baseline and proxy benchmarks | Passed |
+| Configured k6 thresholds | 64 confirmed passes; 1 unconfirmed |
+| One-hour endurance | Passed |
+| Fault tolerance and slow backend handling | Partially verified |
+| Queue saturation and draining | Unverified |
+| Retest latency improvement | Observed |
+| Individual optimization effects | Unverified |
+| Memory and connection leak checks | Insufficient evidence |
+| Maximum capacity and production readiness | Not established |
+| EC2 cleanup | All six instances stopped (reported) |
 
-**3. Start the load balancer** in a separate CMD window:
+## 12. Engineering lessons and future work
 
-```bat
-cd java-load-balancer
-mvnw.cmd spring-boot:run
-```
+- Establish a baseline before comparing implementations; use tail latency rather than average alone.
+- Distinguish throughput from concurrency and design overload workloads accordingly.
+- Record per-backend traffic, queue occupancy, circuit-breaker events and recovery timestamps.
+- Monitor every host throughout endurance tests and inspect TCP states.
+- Change one optimization at a time and benchmark identical configurations.
+- Increase load beyond 1,500 RPS to establish saturation; test realistic heavy workloads and horizontal scaling.
 
-### Local — Linux / macOS Terminal
-
-**1. Create `instances/run-linux.sh`**
-
-Create this file in the `instances` directory and paste:
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-
-"$ROOT/Light_Task_Server/mvnw" -f "$ROOT/Light_Task_Server/pom.xml" package -DskipTests
-"$ROOT/Heavy_Task_Server/mvnw" -f "$ROOT/Heavy_Task_Server/pom.xml" package -DskipTests
-
-java -jar "$ROOT/Light_Task_Server/target/instance-1-0.0.1-SNAPSHOT.jar" > "$ROOT/light-1.log" 2>&1 & LIGHT1_PID=$!
-java -jar "$ROOT/Light_Task_Server/target/instance-1-0.0.1-SNAPSHOT.jar" --server.port=8082 --instance.name=Light_Task_Server_2 > "$ROOT/light-2.log" 2>&1 & LIGHT2_PID=$!
-java -jar "$ROOT/Heavy_Task_Server/target/instance-2-0.0.1-SNAPSHOT.jar" > "$ROOT/heavy-1.log" 2>&1 & HEAVY1_PID=$!
-java -jar "$ROOT/Heavy_Task_Server/target/instance-2-0.0.1-SNAPSHOT.jar" --server.port=8083 --instance.name=Heavy_Task_Server_2 > "$ROOT/heavy-2.log" 2>&1 & HEAVY2_PID=$!
-
-printf 'Started backend instances. Logs are in the instances directory.\n'
-printf 'Stop all instances with: kill %s %s %s %s\n' "$LIGHT1_PID" "$LIGHT2_PID" "$HEAVY1_PID" "$HEAVY2_PID"
-wait
-```
-
-**2. Run it** from the repository root:
-
-```bash
-chmod +x instances/run-linux.sh
-./instances/run-linux.sh
-```
-
-The script builds both backend projects, starts all four instances in the background, and writes separate log files in `instances/`. Stop the servers with the printed `kill` command.
-
-**3. Start the load balancer** in another terminal:
-
-```bash
-cd java-load-balancer
-./mvnw spring-boot:run
-```
-
-The LB endpoint is `http://localhost:9090`.
-
-## Test
-
-```bash
-curl http://localhost:9090/hi
-```
-`/hi` reports which backend handled the request. The sample `/hello` endpoint can be used to test delay, timeout, and retry behavior.
-
-## Configuration
-
-Settings are in `java-load-balancer/src/main/resources/application.properties`.
-
-| Setting | Default |
-| --- | --- |
-| LB port | `9090` |
-| Health-check interval | `60000 ms` |
-| Maximum backend attempts | `2` |
-| Connect timeout | `1000 ms` |
-| Read timeout | `2000 ms` |
-
-## Future scope
-
-- Improve routing decisions and dashboard visibility using metrics.
-- Add tests for routing, retries, health checks, circuit-breaker transitions, and queue behavior.
+**Conclusion:** The Java load balancer demonstrated comparable latency to Nginx under a lightweight HTTP workload, sustained 1,500 RPS and processed over 2.52 million requests in one hour without recorded HTTP errors. These results do not establish production readiness or maximum capacity.
